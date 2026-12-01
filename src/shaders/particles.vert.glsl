@@ -14,12 +14,17 @@ in float aAmbient;
 
 uniform float uProgress;
 uniform float uTime;
+uniform float uIntro;
 uniform float uPixelRatio;
+uniform float uViewportHalfW;
 uniform float uMouseRadius;
 uniform float uMouseStrength;
 uniform float uCurlScale;
 uniform float uReducedMotion;
 uniform vec2 uMouse;
+uniform vec2 uShockOrigin;
+uniform float uShockAge;
+uniform float uShockMaxRadius;
 
 out float vAlpha;
 out float vBrightness;
@@ -96,7 +101,7 @@ void main() {
   // Scroll phases:
   // 0.00 -> 0.15 : almost empty, faint drifting dust
   // 0.15 -> 0.75 : convergence from all four edges
-  // 0.75 -> 1.00 : name fully formed, shimmer + slow glow
+  // 0.75 -> 1.00 : name fully formed, shimmer + slow glow + idle life
   float conv = clamp((uProgress - 0.15) / 0.60, 0.0, 1.0);
   float formed = clamp((uProgress - 0.75) / 0.25, 0.0, 1.0);
 
@@ -132,7 +137,20 @@ void main() {
   pos.x += cos(uTime * 0.85 + aSeed * 19.31 + position.y * 0.015) * breathAmp;
   pos.y += sin(uTime * 1.12 + aSeed * 27.17 + position.x * 0.012) * breathAmp;
 
-  // Interactive cursor repulsion with smooth quadratic falloff
+  // Idle life: sparse particles periodically detach along a soft arc and rejoin
+  float isDetacher = step(0.982, aSeed);
+  float detachCycle = fract(uTime * 0.14 + aSeed * 17.31);
+  float detachT = clamp(detachCycle / 0.45, 0.0, 1.0);
+  float detachArc = sin(detachT * 3.14159265);
+  detachArc = detachArc * detachArc * isDetacher * formed * settled * activeMotion;
+  if (detachArc > 0.0001) {
+    vec2 detachDir = normalize(vec2(cos(aSeed * 62.831853), sin(aSeed * 43.982297)) + vec2(0.0, 0.35));
+    float detachDist = 22.0 + 34.0 * fract(aSeed * 113.7);
+    pos.xy += detachDir * detachDist * detachArc;
+    pos.z += 12.0 * detachArc;
+  }
+
+  // Interactive pointer/touch repulsion with smooth quadratic falloff
   if (uMouseStrength > 0.001 && activeMotion > 0.5) {
     vec2 toParticle = pos.xy - uMouse;
     float dist = length(toParticle);
@@ -145,22 +163,47 @@ void main() {
     }
   }
 
-  // Alpha orchestration across phases
+  // Click/tap shockwave ripple (~1.2s decay)
+  float shockGlint = 0.0;
+  if (uShockAge >= 0.0 && uShockAge < 1.2 && activeMotion > 0.5) {
+    float shockT = uShockAge / 1.2;
+    float waveRadius = shockT * uShockMaxRadius;
+    vec2 fromOrigin = pos.xy - uShockOrigin;
+    float dist = length(fromOrigin);
+    float ringDist = dist - waveRadius;
+    float ring = exp(-(ringDist * ringDist) / (2.0 * 44.0 * 44.0));
+    float decay = pow(1.0 - shockT, 1.75) * smoothstep(0.0, 0.05, shockT);
+    float push = ring * decay * 44.0;
+    vec2 dir = (dist > 0.0001) ? (fromOrigin / dist) : vec2(0.0, 1.0);
+    pos.xy += dir * push;
+    shockGlint = ring * decay * 0.35;
+  }
+
+  // Alpha orchestration across phases + 1.5s load intro fade
   float ambientAlpha = aAmbient * (0.14 + 0.08 * sin(uTime * 0.55 + aSeed * 25.13) * activeMotion);
   float flightAlpha = smoothstep(0.0, 0.14, localT);
   float baseAlpha = max(ambientAlpha * (1.0 - localT), flightAlpha);
 
-  // Subtle shimmer & slow glow in 75%..100%
+  // Idle life: slow grayscale light wave sweeping across the formed name every ~6s
+  float sweepCycle = mod(uTime, 6.0) / 6.0;
+  float waveCenter = mix(-1.35, 1.35, smoothstep(0.05, 0.78, sweepCycle));
+  float normX = position.x / max(uViewportHalfW * 0.85, 1.0);
+  float waveDist = normX - waveCenter;
+  float lightWave = exp(-(waveDist * waveDist) / (2.0 * 0.14 * 0.14)) * formed * settled * activeMotion;
+
+  // Subtle shimmer & slow shader-only glow in 75%..100%
   float shimmer = 1.0 + 0.12 * sin(uTime * 1.4 + aSeed * 31.4159 + position.x * 0.01) * settled * activeMotion;
-  float glowPulse = 1.0 + 0.22 * formed * (0.7 + 0.3 * sin(uTime * 0.7) * activeMotion);
+  float slowPulse = 0.5 + 0.5 * sin(uTime * 0.65) * activeMotion;
+  float glowBoost = formed * (0.18 + 0.12 * slowPulse);
 
-  vAlpha = clamp(baseAlpha * mix(0.82, 1.0, settled), 0.0, 1.0);
-  vBrightness = clamp(aBrightness * shimmer * glowPulse, 0.35, 1.25);
-  vGlow = formed;
+  float intro = (uReducedMotion > 0.5) ? 1.0 : uIntro;
+  vAlpha = clamp(baseAlpha * mix(0.82, 1.0, settled) * intro, 0.0, 1.0);
+  vBrightness = clamp(aBrightness * shimmer * (1.0 + glowBoost) + lightWave * 0.42 + shockGlint, 0.35, 1.35);
+  vGlow = clamp(formed * (0.75 + 0.25 * slowPulse) + lightWave * 0.35, 0.0, 1.0);
 
-  // Particle size: 1 to 2 CSS px with gentle glow expansion when fully formed
-  float pointCssSize = aSize * (1.0 + 0.2 * formed);
-  float finalPointSize = clamp(pointCssSize, 1.0, 2.4) * uPixelRatio;
+  // Particle size: 1 to 2 CSS px with subtle low-amplitude glow expansion when formed
+  float pointCssSize = aSize * (1.0 + 0.22 * formed * (0.8 + 0.2 * slowPulse) + 0.12 * lightWave);
+  float finalPointSize = clamp(pointCssSize, 1.0, 2.6) * uPixelRatio;
   vPointSize = finalPointSize;
 
   gl_PointSize = finalPointSize;

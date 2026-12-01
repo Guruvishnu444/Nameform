@@ -10,7 +10,6 @@ export interface SampledParticleData {
   brightness: Float32Array;
   seeds: Float32Array;
   ambient: Float32Array;
-  networkIndices: Uint32Array;
 }
 
 const FONT_FAMILY = 'GeometricDisplay';
@@ -218,15 +217,6 @@ export function sampleTextParticles(
     brightness[i] = lum;
   }
 
-  // Subset of ~1,500 particles (1,100 on mobile) for the spatial-hash network lines
-  const desiredNetwork = safeWidth < 768 ? 1100 : 1500;
-  const networkCount = Math.min(desiredNetwork, count);
-  const networkIndices = new Uint32Array(networkCount);
-  const step = count / networkCount;
-  for (let i = 0; i < networkCount; i++) {
-    networkIndices[i] = Math.min(count - 1, Math.floor(i * step));
-  }
-
   return {
     count,
     targetPositions,
@@ -236,6 +226,5 @@ export function sampleTextParticles(
     brightness,
     seeds,
     ambient,
-    networkIndices,
   };
 }

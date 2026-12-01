@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 
 /**
- * Encapsulates the WebGL2 Three.js renderer, scene, and viewport-aligned orthographic camera.
+ * Encapsulates the WebGL2 Three.js renderer, scene, parallax field group,
+ * and viewport-aligned orthographic camera.
  */
 export class SceneRenderer {
   public readonly canvas: HTMLCanvasElement;
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
+  public readonly fieldGroup: THREE.Group;
   public readonly camera: THREE.OrthographicCamera;
   public readonly isWebGL2: boolean;
 
@@ -47,6 +49,9 @@ export class SceneRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x000000);
+
+    this.fieldGroup = new THREE.Group();
+    this.scene.add(this.fieldGroup);
 
     const halfW = this.width * 0.5;
     const halfH = this.height * 0.5;

@@ -6,11 +6,17 @@ import type { SampledParticleData } from './sampleText';
 export interface ParticleFrameParams {
   progress: number;
   time: number;
+  intro: number;
   pixelRatio: number;
+  viewportHalfW: number;
   mouseX: number;
   mouseY: number;
   mouseStrength: number;
   mouseRadius: number;
+  shockOriginX: number;
+  shockOriginY: number;
+  shockAge: number;
+  shockMaxRadius: number;
   curlScale: number;
   reducedMotion: boolean;
 }
@@ -37,10 +43,15 @@ export class ParticleSystem {
       uniforms: {
         uProgress: { value: 0 },
         uTime: { value: 0 },
+        uIntro: { value: 0 },
         uPixelRatio: { value: pixelRatio },
+        uViewportHalfW: { value: window.innerWidth * 0.5 },
         uMouse: { value: new THREE.Vector2(0, 0) },
         uMouseStrength: { value: 0 },
         uMouseRadius: { value: 110 },
+        uShockOrigin: { value: new THREE.Vector2(0, 0) },
+        uShockAge: { value: 99 },
+        uShockMaxRadius: { value: 360 },
         uCurlScale: { value: 55 },
         uReducedMotion: { value: 0 },
       },
@@ -76,10 +87,15 @@ export class ParticleSystem {
     const u = this.material.uniforms;
     u['uProgress']!.value = params.progress;
     u['uTime']!.value = params.time;
+    u['uIntro']!.value = params.intro;
     u['uPixelRatio']!.value = params.pixelRatio;
+    u['uViewportHalfW']!.value = params.viewportHalfW;
     (u['uMouse']!.value as THREE.Vector2).set(params.mouseX, params.mouseY);
     u['uMouseStrength']!.value = params.mouseStrength;
     u['uMouseRadius']!.value = params.mouseRadius;
+    (u['uShockOrigin']!.value as THREE.Vector2).set(params.shockOriginX, params.shockOriginY);
+    u['uShockAge']!.value = params.shockAge;
+    u['uShockMaxRadius']!.value = params.shockMaxRadius;
     u['uCurlScale']!.value = params.curlScale;
     u['uReducedMotion']!.value = params.reducedMotion ? 1 : 0;
   }

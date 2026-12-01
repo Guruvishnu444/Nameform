@@ -3,6 +3,11 @@ import vertexShader from '../shaders/particles.vert.glsl?raw';
 import fragmentShader from '../shaders/particles.frag.glsl?raw';
 import type { SampledParticleData } from './sampleText';
 
+export const MAX_DESKTOP_PARTICLES = 60000;
+export const MAX_MOBILE_PARTICLES = 25000;
+export const FORMED_POINT_SIZE_MIN = 1.6;
+export const FORMED_POINT_SIZE_MAX = 2.2;
+
 export interface ParticleFrameParams {
   progress: number;
   time: number;

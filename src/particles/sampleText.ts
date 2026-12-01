@@ -1,5 +1,6 @@
 import { createRng } from '../utils/math';
 import { clamp } from '../utils/easing';
+import { MAX_DESKTOP_PARTICLES, MAX_MOBILE_PARTICLES, FORMED_POINT_SIZE_MIN, FORMED_POINT_SIZE_MAX } from './particleSystem';
 
 export interface SampledParticleData {
   count: number;
@@ -30,8 +31,7 @@ export async function ensureFontLoaded(): Promise<void> {
 }
 
 /**
- * Chooses an adaptive particle count in the 15,000–30,000 range
- * based on viewport size, pointer coarseness, and device concurrency/memory.
+ * Returns the maximum particle budget (60,000 desktop / 25,000 mobile or low-end GPU).
  */
 export function getAdaptiveParticleCount(viewportWidth: number, isWebGL2: boolean): number {
   const cores = navigator.hardwareConcurrency ?? 4;
@@ -40,36 +40,28 @@ export function getAdaptiveParticleCount(viewportWidth: number, isWebGL2: boolea
   const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches;
 
   if (!isWebGL2 || isMobileViewport || isCoarsePointer || cores <= 4 || deviceMemory <= 2) {
-    return 15000;
+    return MAX_MOBILE_PARTICLES;
   }
-  if (viewportWidth >= 1280 && cores >= 8 && deviceMemory >= 8) {
-    return 28000;
-  }
-  if (viewportWidth >= 1024 && cores >= 6) {
-    return 24000;
-  }
-  return 19000;
+  return MAX_DESKTOP_PARTICLES;
 }
 
 /**
- * Samples filled pixels of `text` rendered onto an offscreen canvas,
- * auto-scaling to ~85% of viewport width on a single centered line.
+ * Samples filled pixels of `text` rendered onto a 2x offscreen canvas on a regular grid
+ * (every 1–2 CSS px, alpha > 128, sub-0.5 px jitter) so the formed letters look solid.
  */
 export function sampleTextParticles(
   text: string,
   viewportWidth: number,
   viewportHeight: number,
-  targetCount: number,
+  maxParticleCount: number,
 ): SampledParticleData {
   const safeWidth = Math.max(320, Math.round(viewportWidth));
   const safeHeight = Math.max(240, Math.round(viewportHeight));
 
-  // Higher sampling density on narrower screens preserves crisp glyph edges
-  const rawScale = safeWidth < 768 ? 2.0 : 1.5;
-  const sampleScale = Math.min(rawScale, 2600 / safeWidth);
-
-  const canvasWidth = Math.max(1, Math.round(safeWidth * sampleScale));
-  const canvasHeight = Math.max(1, Math.round(safeHeight * sampleScale));
+  // Render offscreen text canvas at 2x resolution for crisp glyph edges
+  const sampleScale = 2;
+  const canvasWidth = Math.max(1, safeWidth * sampleScale);
+  const canvasHeight = Math.max(1, safeHeight * sampleScale);
 
   const offscreen = document.createElement('canvas');
   offscreen.width = canvasWidth;
@@ -106,22 +98,36 @@ export function sampleTextParticles(
   ctx.fillText(text, canvasWidth * 0.5, canvasHeight * 0.5);
 
   const imageData = ctx.getImageData(0, 0, canvasWidth, canvasHeight).data;
-  const filledX: number[] = [];
-  const filledY: number[] = [];
 
-  for (let y = 0; y < canvasHeight; y++) {
-    const rowOffset = y * canvasWidth * 4;
-    for (let x = 0; x < canvasWidth; x++) {
-      const alpha = imageData[rowOffset + x * 4 + 3] ?? 0;
-      if (alpha > 110) {
-        filledX.push(x);
-        filledY.push(y);
+  // Regular-grid sampling starting at 2 offscreen pixels (= 1.0 CSS px at 2x resolution).
+  // If sampled points exceed maxParticleCount, increase gridStep for even coverage.
+  let gridStep = 2;
+  const sampledX: number[] = [];
+  const sampledY: number[] = [];
+
+  const collectGrid = (step: number): void => {
+    sampledX.length = 0;
+    sampledY.length = 0;
+    for (let y = 0; y < canvasHeight; y += step) {
+      const rowOffset = y * canvasWidth * 4;
+      for (let x = 0; x < canvasWidth; x += step) {
+        const alpha = imageData[rowOffset + x * 4 + 3] ?? 0;
+        if (alpha > 128) {
+          sampledX.push(x);
+          sampledY.push(y);
+        }
       }
     }
+  };
+
+  collectGrid(gridStep);
+  while (sampledX.length > maxParticleCount && gridStep < 12) {
+    gridStep++;
+    collectGrid(gridStep);
   }
 
-  const totalFilled = filledX.length;
-  const count = targetCount;
+  const totalSampled = sampledX.length;
+  const count = Math.max(1, Math.min(totalSampled, maxParticleCount));
 
   const targetPositions = new Float32Array(count * 3);
   const startPositions = new Float32Array(count * 3);
@@ -131,23 +137,12 @@ export function sampleTextParticles(
   const seeds = new Float32Array(count);
   const ambient = new Float32Array(count);
 
-  // Build a shuffled index order of filled pixels for uniform coverage across every glyph
   const rng = createRng(0x517cc1b7 ^ (safeWidth * 31 + safeHeight * 17));
-  const order = new Uint32Array(totalFilled);
-  for (let i = 0; i < totalFilled; i++) {
-    order[i] = i;
-  }
-  for (let i = totalFilled - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const tmp = order[i]!;
-    order[i] = order[j]!;
-    order[j] = tmp;
-  }
-
   const halfW = safeWidth * 0.5;
   const halfH = safeHeight * 0.5;
   const maxDim = Math.max(safeWidth, safeHeight);
-  const jitterRadius = 0.85 / sampleScale;
+  const gridSpacingCss = gridStep / sampleScale;
+  const jitterAmplitude = 0.42; // < 0.5 CSS px to break grid moiré without opening gaps
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
@@ -157,12 +152,13 @@ export function sampleTextParticles(
     let tx = 0;
     let ty = 0;
 
-    if (totalFilled > 0) {
-      const pixelIdx = order[i % totalFilled]!;
-      const px = filledX[pixelIdx]! / sampleScale;
-      const py = filledY[pixelIdx]! / sampleScale;
-      tx = px - halfW + (rng() - 0.5) * jitterRadius;
-      ty = halfH - py + (rng() - 0.5) * jitterRadius;
+    if (totalSampled > 0) {
+      // Reuse targets in deterministic sequential order, never at random
+      const sampleIdx = i % totalSampled;
+      const px = sampledX[sampleIdx]! / sampleScale;
+      const py = sampledY[sampleIdx]! / sampleScale;
+      tx = px - halfW + (rng() - 0.5) * jitterAmplitude;
+      ty = halfH - py + (rng() - 0.5) * jitterAmplitude;
     } else {
       tx = (rng() - 0.5) * safeWidth * 0.8;
       ty = (rng() - 0.5) * safeHeight * 0.15;
@@ -208,12 +204,14 @@ export function sampleTextParticles(
       delays[i] = rng() * 0.44;
     }
 
-    // Fine dust sizes strictly between 1.0 and 2.0 CSS px
-    const size = clamp(1.0 + rng() * 0.85 + depthNorm * 0.15, 1.0, 2.0);
+    // Point size at least the grid spacing (1.6–2.2 CSS px at DPR 1) so neighboring dots overlap
+    const minSize = Math.max(FORMED_POINT_SIZE_MIN, gridSpacingCss * 1.15);
+    const maxSize = Math.max(FORMED_POINT_SIZE_MAX, minSize + 0.15);
+    const size = clamp(minSize + rng() * (maxSize - minSize), minSize, maxSize);
     sizes[i] = size;
 
     // Grayscale depth variation (light gray to crisp white)
-    const lum = clamp(0.56 + (depthNorm * 0.5 + 0.5) * 0.3 + rng() * 0.14, 0.55, 1.0);
+    const lum = clamp(0.62 + (depthNorm * 0.5 + 0.5) * 0.26 + rng() * 0.12, 0.6, 1.0);
     brightness[i] = lum;
   }
 

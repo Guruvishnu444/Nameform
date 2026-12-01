@@ -131,9 +131,9 @@ void main() {
   vec2 curl = curlNoise(noiseCoord);
   pos.xy += curl * uCurlScale * flightBell * (0.55 + 0.75 * aSeed);
 
-  // Subtle breathing shimmer once settled on the name
+  // Subtle breathing shimmer once settled on the name (< 0.3 px so letters stay solid)
   float settled = smoothstep(0.84, 1.0, localT);
-  float breathAmp = (0.28 + 0.32 * formed) * settled * activeMotion;
+  float breathAmp = (0.12 + 0.14 * formed) * settled * activeMotion;
   pos.x += cos(uTime * 0.85 + aSeed * 19.31 + position.y * 0.015) * breathAmp;
   pos.y += sin(uTime * 1.12 + aSeed * 27.17 + position.x * 0.012) * breathAmp;
 

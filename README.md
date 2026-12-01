@@ -261,7 +261,13 @@ Suggestions, improvements, and contributions are welcome.
 
 ## 📄 License
 
-No license has currently been specified for this project. Please check the repository for licensing information before reusing or distributing its source code.
+**NAMEFORM** is licensed under the [MIT License](./LICENSE).
+
+Copyright © 2026 Vishnu.
+
+Permission is granted to use, copy, modify, merge, publish, distribute, sublicense, and sell copies of this software, subject to the conditions outlined in the MIT License.
+
+See the [`LICENSE`](./LICENSE) file for the complete license terms.
 
 ---
 
